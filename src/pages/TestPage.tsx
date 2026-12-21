@@ -1,11 +1,14 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  QUESTIONS,
-  CATEGORIES,
+  getQuestionsForExam,
+  getActiveCategories,
   getQuestionsByCategory,
+  getQuestionById,
+  getExamMeta,
 } from '../data/questions';
 import type { Category } from '../data/questions';
 import type {
+  ExamId,
   GuessSession,
   ActualTestSession,
   TestResult,
@@ -58,7 +61,7 @@ function createGuessSession(selectedQuestionIds: string[], timerDurationSec: num
   };
 }
 
-function createTestSession(selectedQuestionIds: string[], timerDurationSec: number = 0): ActualTestSession {
+function createTestSession(examId: ExamId, selectedQuestionIds: string[], timerDurationSec: number = 0): ActualTestSession {
   // Canonical questions are shuffled automatically at session start
   const shuffledIds = shuffle([...selectedQuestionIds]);
   const questions: Record<string, { questionId: string; selectedOptionId: string | null }> = {};
@@ -66,7 +69,7 @@ function createTestSession(selectedQuestionIds: string[], timerDurationSec: numb
 
   for (const id of shuffledIds) {
     questions[id] = { questionId: id, selectedOptionId: null };
-    const q = QUESTIONS.find(x => x.id === id);
+    const q = getQuestionById(id, examId);
     if (q) {
       optionOrders[id] = q.options.map(o => o.id);
     }
@@ -91,6 +94,7 @@ function createTestSession(selectedQuestionIds: string[], timerDurationSec: numb
 
 // ── SETUP SCREEN (Section 8) ──────────────────────────────────────────────
 interface SetupScreenProps {
+  examId: ExamId;
   onStartGuess: (s: GuessSession) => void;
   onStartTest: (s: ActualTestSession) => void;
   onResume: () => void;
@@ -100,6 +104,7 @@ interface SetupScreenProps {
 }
 
 function SetupScreen({
+  examId,
   onStartGuess,
   onStartTest,
   onResume,
@@ -107,6 +112,10 @@ function SetupScreen({
   activeGuess,
   activeTest,
 }: SetupScreenProps) {
+  const examMeta = getExamMeta(examId);
+  const examQuestions = getQuestionsForExam(examId);
+  const activeCategories = getActiveCategories(examId);
+
   const [mode, setMode] = useState<'guess' | 'actual-test'>('guess');
   const [sourceCategory, setSourceCategory] = useState<'all' | Category>('all');
   const [countPreset, setCountPreset] = useState<'5' | '10' | 'all' | 'custom'>('5');
@@ -129,8 +138,8 @@ function SetupScreen({
   }, [categoryDropdownOpen]);
 
   const pool = sourceCategory === 'all'
-    ? QUESTIONS.map(q => q.id)
-    : getQuestionsByCategory(sourceCategory as Category).map(q => q.id);
+    ? examQuestions.map(q => q.id)
+    : getQuestionsByCategory(sourceCategory as Category, examId).map(q => q.id);
 
   const availableCount = pool.length;
 
@@ -138,8 +147,8 @@ function SetupScreen({
     setSourceCategory(cat);
     setCategoryDropdownOpen(false);
     const newPool = cat === 'all'
-      ? QUESTIONS.map(q => q.id)
-      : getQuestionsByCategory(cat as Category).map(q => q.id);
+      ? examQuestions.map(q => q.id)
+      : getQuestionsByCategory(cat as Category, examId).map(q => q.id);
     const avail = newPool.length;
 
     // Automatically redirect to the best option (5, 10, all, custom)
@@ -172,11 +181,11 @@ function SetupScreen({
 
     if (mode === 'guess') {
       const session = createGuessSession(chosen, timerDurationSec);
-      saveGuessSession(session);
+      saveGuessSession(session, examId);
       onStartGuess(session);
     } else {
-      const session = createTestSession(chosen, timerDurationSec);
-      saveTestSession(session);
+      const session = createTestSession(examId, chosen, timerDurationSec);
+      saveTestSession(session, examId);
       onStartTest(session);
     }
   }
@@ -190,14 +199,14 @@ function SetupScreen({
     : '';
 
   const currentSourceLabel = sourceCategory === 'all'
-    ? `All Questions (${QUESTIONS.length})`
-    : `${CATEGORIES.find(c => c.id === sourceCategory)?.labelKn || 'Category'} (${availableCount})`;
+    ? `All Questions (${examQuestions.length})`
+    : `${activeCategories.find(c => c.id === sourceCategory)?.labelKn || 'Category'} (${availableCount})`;
 
   return (
     <div className="page setup-container animate-fade">
       <div className="page-header">
-        <h1 className="page-title">Practice Setup</h1>
-        <p className="page-subtitle">Configure your Kannada exam practice session</p>
+        <h1 className="page-title">Practice Setup · {examMeta.shortLabel}</h1>
+        <p className="page-subtitle">{examMeta.label} — configure your Kannada exam practice session</p>
       </div>
 
       {/* Compact Dismissible Resume Banner (Section 8) */}
@@ -292,11 +301,11 @@ function SetupScreen({
                   onClick={() => handleSelectSource('all')}
                 >
                   <span>All Questions</span>
-                  <span className="font-mono text-muted">{QUESTIONS.length}</span>
+                  <span className="font-mono text-muted">{examQuestions.length}</span>
                 </button>
                 <div className="divider" style={{ margin: '4px 0' }} />
-                {CATEGORIES.map(cat => {
-                  const count = getQuestionsByCategory(cat.id).length;
+                {activeCategories.map(cat => {
+                  const count = getQuestionsByCategory(cat.id, examId).length;
                   return (
                     <button
                       key={cat.id}
@@ -527,6 +536,7 @@ function SetupScreen({
 
 // ── GUESS MODE (Section 2, 3, 4) ──────────────────────────────────────────
 interface GuessModeProps {
+  examId: ExamId;
   session: GuessSession;
   onSessionUpdate: (s: GuessSession) => void;
   onFinish: (results: SessionResults) => void;
@@ -538,7 +548,7 @@ interface SessionResults {
   session: GuessSession | ActualTestSession;
 }
 
-function GuessMode({ session, onSessionUpdate, onFinish, onExit }: GuessModeProps) {
+function GuessMode({ examId, session, onSessionUpdate, onFinish, onExit }: GuessModeProps) {
   const sessionRef = useRef<GuessSession>(session);
   const timerDurationSec = session.timerDurationSec || 0;
   const [currentQId, setCurrentQId] = useState<string>(() => {
@@ -557,9 +567,9 @@ function GuessMode({ session, onSessionUpdate, onFinish, onExit }: GuessModeProp
   const [calmNote, setCalmNote] = useState<string | null>(null);
   const lastAttemptWasRevisitRef = useRef<boolean>(false);
 
-  function getQuestion(qid: string) {
-    return QUESTIONS.find(q => q.id === qid)!;
-  }
+  const getQuestion = useCallback((qid: string) => {
+    return getQuestionById(qid, examId)!;
+  }, [examId]);
 
   // Determine next question using intelligent delayed revisit interleaving (Section 4)
   const pickNextQuestion = useCallback((sess: GuessSession): string | 'done' => {
@@ -670,14 +680,14 @@ function GuessMode({ session, onSessionUpdate, onFinish, onExit }: GuessModeProp
         // Missed 2 revisits: temporarily stop repeating within current session (Section 4)
         updatedQ.status = 'failed-revisit';
         updatedSess.revisitQueue = updatedSess.revisitQueue.filter(x => x !== qid);
-        addToReviseQueue(qid, 'guess', updatedSess.id);
+        addToReviseQueue(qid, 'guess', updatedSess.id, examId);
         showCalmMsg = true;
       }
     }
 
     updatedSess.questions = { ...updatedSess.questions, [qid]: updatedQ };
     sessionRef.current = updatedSess;
-    saveGuessSession(updatedSess);
+    saveGuessSession(updatedSess, examId);
     onSessionUpdate(updatedSess);
 
     if (isTimeout) {
@@ -708,11 +718,11 @@ function GuessMode({ session, onSessionUpdate, onFinish, onExit }: GuessModeProp
           status: 'completed',
           completedAt: Date.now(),
         };
-        saveGuessSession(null); // Clear active session on finish
+        saveGuessSession(null, examId); // Clear active session on finish
         // Save any unresolved missed questions to persistent Revise queue
         Object.values(completed.questions).forEach(q => {
           if (q.status === 'failed-revisit' || (!q.firstAttemptCorrect && q.status !== 'mastered')) {
-            addToReviseQueue(q.questionId, 'guess', completed.id);
+            addToReviseQueue(q.questionId, 'guess', completed.id, examId);
           }
         });
         onFinish({ mode: 'guess', session: completed });
@@ -726,7 +736,7 @@ function GuessMode({ session, onSessionUpdate, onFinish, onExit }: GuessModeProp
         setCalmNote(null);
       }
     }, delayMs);
-  }, [onFinish, onSessionUpdate, pickNextQuestion]);
+  }, [examId, getQuestion, onFinish, onSessionUpdate, pickNextQuestion]);
 
   const handleSelectOption = useCallback((optId: string) => {
     if (isLockedRef.current) return;
@@ -762,7 +772,7 @@ function GuessMode({ session, onSessionUpdate, onFinish, onExit }: GuessModeProp
     }
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSelectOption]);
+  }, [getQuestion, handleSelectOption]);
 
   const currentQ = getQuestion(currentQId);
   const totalOriginal = session.questionPool.length;
@@ -876,13 +886,14 @@ function GuessMode({ session, onSessionUpdate, onFinish, onExit }: GuessModeProp
 
 // ── ACTUAL TEST MODE (Section 6) ──────────────────────────────────────────
 interface TestModeProps {
+  examId: ExamId;
   session: ActualTestSession;
   onSessionUpdate: (s: ActualTestSession) => void;
   onFinish: (results: SessionResults) => void;
   onExit: () => void;
 }
 
-function TestMode({ session, onSessionUpdate, onFinish, onExit }: TestModeProps) {
+function TestMode({ examId, session, onSessionUpdate, onFinish, onExit }: TestModeProps) {
   const sessionRef = useRef<ActualTestSession>(session);
   const [localSession, setLocalSession] = useState<ActualTestSession>(session);
   const timerDurationSec = session.timerDurationSec || 0;
@@ -909,12 +920,12 @@ function TestMode({ session, onSessionUpdate, onFinish, onExit }: TestModeProps)
   const saveLocal = useCallback((s: ActualTestSession) => {
     sessionRef.current = s;
     setLocalSession(s);
-    saveTestSession(s);
+    saveTestSession(s, examId);
     onSessionUpdate(s);
-  }, [onSessionUpdate]);
+  }, [examId, onSessionUpdate]);
 
   const currentQId = localSession.questionPool[localSession.currentIndex];
-  const currentQ = QUESTIONS.find(q => q.id === currentQId)!;
+  const currentQ = getQuestionById(currentQId, examId)!;
   const currentOptionOrder = localSession.optionOrders[currentQId] || currentQ.options.map(o => o.id);
   const currentSelected = localSession.questions[currentQId]?.selectedOptionId ?? null;
 
@@ -998,7 +1009,7 @@ function TestMode({ session, onSessionUpdate, onFinish, onExit }: TestModeProps)
     function handleKeyDown(e: KeyboardEvent) {
       if (isLockedRef.current || showOverview || showSubmitConfirm) return;
       const key = e.key.toUpperCase();
-      const currentQItem = QUESTIONS.find(q => q.id === localSession.questionPool[localSession.currentIndex]);
+      const currentQItem = getQuestionById(localSession.questionPool[localSession.currentIndex], examId);
       if (!currentQItem) return;
       const optionOrder = localSession.optionOrders[currentQItem.id] || currentQItem.options.map(o => o.id);
 
@@ -1021,7 +1032,7 @@ function TestMode({ session, onSessionUpdate, onFinish, onExit }: TestModeProps)
     }
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleNav, handleSelectOption, localSession.currentIndex, localSession.optionOrders, localSession.questionPool, showOverview, showSubmitConfirm]);
+  }, [examId, handleNav, handleSelectOption, localSession.currentIndex, localSession.optionOrders, localSession.questionPool, showOverview, showSubmitConfirm]);
 
   function handleConfirmSubmit() {
     const submitted: ActualTestSession = {
@@ -1031,15 +1042,15 @@ function TestMode({ session, onSessionUpdate, onFinish, onExit }: TestModeProps)
       completedAt: Date.now(),
       timerSeconds,
     };
-    saveTestSession(null); // Clear active session on finish
+    saveTestSession(null, examId); // Clear active session on finish
     saveLocal(submitted);
 
     // Save missed/unanswered questions to persistent Revise queue
     submitted.questionPool.forEach(qid => {
-      const q = QUESTIONS.find(x => x.id === qid);
+      const q = getQuestionById(qid, examId);
       const ans = submitted.questions[qid]?.selectedOptionId;
       if (!ans || (q && ans !== q.correctOptionId)) {
-        addToReviseQueue(qid, 'actual-test', submitted.id);
+        addToReviseQueue(qid, 'actual-test', submitted.id, examId);
       }
     });
 
@@ -1262,12 +1273,13 @@ function TestMode({ session, onSessionUpdate, onFinish, onExit }: TestModeProps)
 
 // ── RESULTS SCREEN (Section 6 & Results) ──────────────────────────────────
 interface ResultsProps {
+  examId: ExamId;
   results: SessionResults;
   onRetry: () => void;
   onClose: () => void;
 }
 
-function ResultsScreen({ results, onRetry, onClose }: ResultsProps) {
+function ResultsScreen({ examId, results, onRetry, onClose }: ResultsProps) {
   const { mode, session } = results;
   const [reviewOpen, setReviewOpen] = useState<string | null>(null);
 
@@ -1291,7 +1303,7 @@ function ResultsScreen({ results, onRetry, onClose }: ResultsProps) {
     totalQ = s.questionPool.length;
     duration = s.timerSeconds || 0;
     s.questionPool.forEach(qid => {
-      const q = QUESTIONS.find(x => x.id === qid);
+      const q = getQuestionById(qid, examId);
       const ans = s.questions[qid]?.selectedOptionId;
       if (!ans) unanswered++;
       else if (q && ans === q.correctOptionId) correctFirst++;
@@ -1308,7 +1320,7 @@ function ResultsScreen({ results, onRetry, onClose }: ResultsProps) {
     if (mode === 'guess') {
       const s = session as GuessSession;
       Object.values(s.questions).forEach(sq => {
-        const q = QUESTIONS.find(x => x.id === sq.questionId);
+        const q = getQuestionById(sq.questionId, examId);
         if (q) {
           if (!categoryBreakdown[q.category]) {
             categoryBreakdown[q.category] = { correct: 0, total: 0 };
@@ -1320,7 +1332,7 @@ function ResultsScreen({ results, onRetry, onClose }: ResultsProps) {
     } else {
       const s = session as ActualTestSession;
       s.questionPool.forEach(qid => {
-        const q = QUESTIONS.find(x => x.id === qid);
+        const q = getQuestionById(qid, examId);
         if (q) {
           if (!categoryBreakdown[q.category]) {
             categoryBreakdown[q.category] = { correct: 0, total: 0 };
@@ -1346,7 +1358,7 @@ function ResultsScreen({ results, onRetry, onClose }: ResultsProps) {
       durationSeconds: duration,
       categoryBreakdown,
     };
-    addTestResult(result);
+    addTestResult(result, examId);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1407,7 +1419,7 @@ function ResultsScreen({ results, onRetry, onClose }: ResultsProps) {
       <div className="section-label mb-2">Question Review</div>
       <div className="flex flex-col gap-2 mb-4">
         {(mode === 'guess' ? (session as GuessSession).questionPool : (session as ActualTestSession).questionPool).map((qid, idx) => {
-          const q = QUESTIONS.find(x => x.id === qid)!;
+          const q = getQuestionById(qid, examId)!;
           let selectedId: string | null = null;
           let isCorrect = false;
 
@@ -1520,10 +1532,10 @@ function ResultsScreen({ results, onRetry, onClose }: ResultsProps) {
 // ── MAIN TEST PAGE COORDINATOR ────────────────────────────────────────────
 type TestView = 'setup' | 'guess' | 'actual-test' | 'results';
 
-export function TestPage() {
+export function TestPage({ examId }: { examId: ExamId }) {
   const [view, setView] = useState<TestView>('setup');
-  const [guessSession, setGuessSession] = useState<GuessSession | null>(() => getActiveGuessSession());
-  const [testSession, setTestSession] = useState<ActualTestSession | null>(() => getActiveTestSession());
+  const [guessSession, setGuessSession] = useState<GuessSession | null>(() => getActiveGuessSession(examId));
+  const [testSession, setTestSession] = useState<ActualTestSession | null>(() => getActiveTestSession(examId));
   const [results, setResults] = useState<SessionResults | null>(null);
 
   const hasActiveGuess = guessSession !== null && guessSession.status === 'in-progress';
@@ -1545,8 +1557,8 @@ export function TestPage() {
   }
 
   function handleDiscardSession() {
-    saveGuessSession(null);
-    saveTestSession(null);
+    saveGuessSession(null, examId);
+    saveTestSession(null, examId);
     setGuessSession(null);
     setTestSession(null);
   }
@@ -1563,6 +1575,7 @@ export function TestPage() {
   if (view === 'guess' && guessSession) {
     return (
       <GuessMode
+        examId={examId}
         session={guessSession}
         onSessionUpdate={setGuessSession}
         onFinish={handleFinish}
@@ -1574,6 +1587,7 @@ export function TestPage() {
   if (view === 'actual-test' && testSession) {
     return (
       <TestMode
+        examId={examId}
         session={testSession}
         onSessionUpdate={setTestSession}
         onFinish={handleFinish}
@@ -1585,6 +1599,7 @@ export function TestPage() {
   if (view === 'results' && results) {
     return (
       <ResultsScreen
+        examId={examId}
         results={results}
         onRetry={() => {
           setGuessSession(null);
@@ -1602,6 +1617,7 @@ export function TestPage() {
 
   return (
     <SetupScreen
+      examId={examId}
       onStartGuess={handleStartGuess}
       onStartTest={handleStartTest}
       onResume={handleResume}

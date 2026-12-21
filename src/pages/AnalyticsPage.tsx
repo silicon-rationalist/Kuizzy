@@ -5,13 +5,15 @@ import {
   getStudyProgress,
   exportData,
   importData,
+  clearExamData,
   clearAllData,
 } from '../lib/storage';
 import {
-  CATEGORIES,
-  TOTAL_QUESTIONS,
+  getActiveCategories,
+  getQuestionsForExam,
+  getExamMeta,
 } from '../data/questions';
-import type { TestResult } from '../types';
+import type { ExamId, TestResult } from '../types';
 import { formatDate, formatTime } from '../lib/utils';
 
 // ── CHART A: ACCURACY OVER TIME ─────────────────────────────────────────────
@@ -381,10 +383,11 @@ function QuestionsAttemptedChart({ results }: { results: TestResult[] }) {
 }
 
 // ── CHART C: CATEGORY PERFORMANCE ──────────────────────────────────────────
-function CategoryPerformanceChart({ results }: { results: TestResult[] }) {
+function CategoryPerformanceChart({ results, examId }: { results: TestResult[]; examId: ExamId }) {
+  const activeCategories = useMemo(() => getActiveCategories(examId), [examId]);
   const categoryStats = useMemo(() => {
     const map: Record<string, { correct: number; total: number }> = {};
-    CATEGORIES.forEach(c => {
+    activeCategories.forEach(c => {
       map[c.id] = { correct: 0, total: 0 };
     });
 
@@ -399,7 +402,7 @@ function CategoryPerformanceChart({ results }: { results: TestResult[] }) {
       }
     });
 
-    return CATEGORIES.map(c => {
+    return activeCategories.map(c => {
       const st = map[c.id] || { correct: 0, total: 0 };
       const accuracy = st.total > 0 ? Math.round((st.correct / st.total) * 100) : null;
       return {
@@ -409,7 +412,7 @@ function CategoryPerformanceChart({ results }: { results: TestResult[] }) {
         accuracy,
       };
     });
-  }, [results]);
+  }, [results, activeCategories]);
 
   const hasAnyData = categoryStats.some(c => c.total > 0);
 
@@ -420,7 +423,7 @@ function CategoryPerformanceChart({ results }: { results: TestResult[] }) {
           Category Accuracy
         </span>
         <span className="font-mono text-xs text-muted" style={{ fontSize: '0.65rem' }}>
-          6 Core Categories
+          {activeCategories.length} Categories
         </span>
       </div>
 
@@ -672,10 +675,12 @@ function RevisionProgressChart({ reviseQueue }: { reviseQueue: ReturnType<typeof
 }
 
 // ── MAIN ANALYTICS PAGE ─────────────────────────────────────────────────────
-export function AnalyticsPage() {
-  const results = getTestResults();
-  const reviseQueue = getReviseQueue();
-  const studyProgress = getStudyProgress();
+export function AnalyticsPage({ examId }: { examId: ExamId }) {
+  const examMeta = getExamMeta(examId);
+  const totalQuestions = getQuestionsForExam(examId).length;
+  const results = getTestResults(examId);
+  const reviseQueue = getReviseQueue(examId);
+  const studyProgress = getStudyProgress(examId);
 
   const guessResults = results.filter(r => r.mode === 'guess');
   const testResults = results.filter(r => r.mode === 'actual-test');
@@ -722,8 +727,15 @@ export function AnalyticsPage() {
     input.click();
   }
 
+  function handleClearExam() {
+    if (confirm(`Clear ${examMeta.label} progress and session history?`)) {
+      clearExamData(examId);
+      window.location.reload();
+    }
+  }
+
   function handleClear() {
-    if (confirm('Clear ALL progress and session history? This cannot be undone.')) {
+    if (confirm('Clear ALL progress and session history across both Internals? This cannot be undone.')) {
       clearAllData();
       window.location.reload();
     }
@@ -732,20 +744,20 @@ export function AnalyticsPage() {
   return (
     <div className="page animate-fade">
       <div className="page-header">
-        <h1 className="page-title">Progress & Analytics</h1>
-        <p className="page-subtitle">Your study history — verified performance metrics</p>
+        <h1 className="page-title">Progress & Analytics · {examMeta.shortLabel}</h1>
+        <p className="page-subtitle">{examMeta.label} study history — verified performance metrics</p>
       </div>
 
       {/* Overview Stat Cards (Preserved Numeric Metrics) */}
       <div className="section-label mb-2" style={{ marginBottom: 8 }}>Summary Overview</div>
       <div className="stat-grid mb-4" style={{ marginBottom: 16, gridTemplateColumns: 'repeat(2, 1fr)' }}>
         <div className="stat-card stat-accent">
-          <div className="stat-value">{TOTAL_QUESTIONS}</div>
+          <div className="stat-value">{totalQuestions}</div>
           <div className="stat-label">Total Unique Qs</div>
         </div>
         <div className="stat-card">
           <div className="stat-value" style={{ color: 'var(--cyan)' }}>
-            {studyProgress.viewedQuestionIds.length} <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>/ {TOTAL_QUESTIONS}</span>
+            {studyProgress.viewedQuestionIds.length} <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>/ {totalQuestions}</span>
           </div>
           <div className="stat-label">QnA Cards Viewed</div>
         </div>
@@ -791,7 +803,7 @@ export function AnalyticsPage() {
         <QuestionsAttemptedChart results={results} />
 
         {/* Visualization C: Category Performance */}
-        <CategoryPerformanceChart results={results} />
+        <CategoryPerformanceChart results={results} examId={examId} />
 
         {/* Visualization D: Answer Outcomes */}
         <AnswerOutcomesChart results={results} />
@@ -842,6 +854,9 @@ export function AnalyticsPage() {
           </button>
           <button className="btn btn-secondary btn-sm" onClick={handleImport} id="btn-import">
             Import Backup
+          </button>
+          <button className="btn btn-danger btn-sm" onClick={handleClearExam} id="btn-clear-exam">
+            Clear {examMeta.shortLabel} Data
           </button>
           <button className="btn btn-danger btn-sm" onClick={handleClear} id="btn-clear-data">
             Clear All Data

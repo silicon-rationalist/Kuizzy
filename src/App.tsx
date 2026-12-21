@@ -4,8 +4,9 @@ import { StudyPage } from './pages/StudyPage';
 import { TestPage } from './pages/TestPage';
 import { RevisePage } from './pages/RevisePage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
-import { TOTAL_QUESTIONS } from './data/questions';
-import { getReviseQueue } from './lib/storage';
+import { EXAMS, getExamMeta } from './data/questions';
+import { getActiveExamId, setActiveExamId, getReviseQueue } from './lib/storage';
+import type { ExamId } from './types';
 import { CreatorModal, GitHubIcon, LinkedInIcon, InstagramIcon, MailIcon } from './components/CreatorModal';
 
 type Tab = 'home' | 'study' | 'test' | 'revise' | 'analytics';
@@ -18,8 +19,17 @@ const NAV_ITEMS: { id: Tab; label: string }[] = [
 ];
 
 // ── Landing page ────────────────────────────────────────────────────────────
-function LandingPage({ onNav }: { onNav: (tab: Tab) => void }) {
-  const reviseQueue = getReviseQueue();
+function LandingPage({
+  examId,
+  onSelectExam,
+  onNav,
+}: {
+  examId: ExamId;
+  onSelectExam: (id: ExamId) => void;
+  onNav: (tab: Tab) => void;
+}) {
+  const examMeta = getExamMeta(examId);
+  const reviseQueue = getReviseQueue(examId);
   const reviseCount = Object.values(reviseQueue).filter(i => !i.mastered).length;
   const [isCreatorOpen, setIsCreatorOpen] = React.useState(false);
 
@@ -29,10 +39,40 @@ function LandingPage({ onNav }: { onNav: (tab: Tab) => void }) {
         <h1 className="landing-title">
           <span className="accent">KANNADA</span> QUEST
         </h1>
-        <div className="landing-subtitle">Internal Exam Preparation</div>
+        <div className="landing-subtitle">{examMeta.subtitle}</div>
         <p className="landing-desc">
           Interactive MCQ preparation with instant feedback, optional timers, and targeted mistake revision.
         </p>
+
+        {/* 2-Option Internals Selector */}
+        <div className="exam-selector-wrap">
+          <div className="exam-selector-label">Select Question Bank</div>
+          <div className="exam-selector-grid" role="radiogroup" aria-label="Internal Exam Selection">
+            {EXAMS.map(exam => {
+              const isSelected = exam.id === examId;
+              return (
+                <button
+                  key={exam.id}
+                  id={`select-exam-${exam.id}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  className={`exam-option-card${isSelected ? ' active' : ''}`}
+                  onClick={() => onSelectExam(exam.id)}
+                >
+                  <div className="exam-option-top">
+                    <span className="exam-option-badge">
+                      {isSelected ? `● ${exam.shortLabel} ACTIVE` : exam.shortLabel}
+                    </span>
+                    <span className="exam-option-count">{exam.questions.length} Qs</span>
+                  </div>
+                  <div className="exam-option-title">{exam.label}</div>
+                  <div className="exam-option-kn">{exam.titleKn}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         <div className="mt-4 flex gap-3 flex-wrap items-center">
           <button
@@ -53,7 +93,7 @@ function LandingPage({ onNav }: { onNav: (tab: Tab) => void }) {
 
         <div className="landing-status">
           <div className="landing-status-item">
-            <span>{TOTAL_QUESTIONS}</span>UNIQUE QUESTIONS
+            <span>{examMeta.questions.length}</span>UNIQUE QUESTIONS ({examMeta.shortLabel})
           </div>
           {reviseCount > 0 && (
             <div className="landing-status-item">
@@ -71,7 +111,7 @@ function LandingPage({ onNav }: { onNav: (tab: Tab) => void }) {
         >
           <div className="lac-label">01 — Reference</div>
           <div className="lac-title">QnA</div>
-          <div className="lac-desc">Browse the full question bank with verified correct answers highlighted.</div>
+          <div className="lac-desc">Browse the full {examMeta.label} question bank with verified answers highlighted.</div>
         </button>
         <button
           id="landing-test"
@@ -170,14 +210,20 @@ function LandingPage({ onNav }: { onNav: (tab: Tab) => void }) {
 // ── Main App ────────────────────────────────────────────────────────────────
 export default function App() {
   const [tab, setTab] = React.useState<Tab>('home');
+  const [examId, setExamId] = React.useState<ExamId>(() => getActiveExamId());
+
+  function handleSelectExam(nextId: ExamId) {
+    setActiveExamId(nextId);
+    setExamId(nextId);
+  }
 
   function renderPage() {
     switch (tab) {
-      case 'home':      return <LandingPage onNav={setTab} />;
-      case 'study':     return <StudyPage />;
-      case 'test':      return <TestPage />;
-      case 'revise':    return <RevisePage onNav={setTab} />;
-      case 'analytics': return <AnalyticsPage />;
+      case 'home':      return <LandingPage examId={examId} onSelectExam={handleSelectExam} onNav={setTab} />;
+      case 'study':     return <StudyPage key={`study-${examId}`} examId={examId} />;
+      case 'test':      return <TestPage key={`test-${examId}`} examId={examId} />;
+      case 'revise':    return <RevisePage key={`revise-${examId}`} examId={examId} onNav={setTab} />;
+      case 'analytics': return <AnalyticsPage key={`analytics-${examId}`} examId={examId} />;
     }
   }
 
@@ -195,6 +241,23 @@ export default function App() {
           <span className="wm-sep">/</span>
           QUEST
         </button>
+
+        {/* Global 2-Option Internals Toggle */}
+        <div className="exam-switcher-pill" role="group" aria-label="Switch Internal Exam">
+          {EXAMS.map(exam => (
+            <button
+              key={exam.id}
+              id={`nav-exam-${exam.id}`}
+              type="button"
+              className={`exam-pill-btn${examId === exam.id ? ' active' : ''}`}
+              onClick={() => handleSelectExam(exam.id)}
+              aria-pressed={examId === exam.id}
+              title={`Switch to ${exam.label} (${exam.questions.length} questions)`}
+            >
+              {exam.shortLabel}
+            </button>
+          ))}
+        </div>
 
         <div className="top-nav-links" role="list">
           {NAV_ITEMS.map(item => (

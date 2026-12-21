@@ -2,6 +2,8 @@
 // TYPE DEFINITIONS FOR ALL APP STATE
 // ============================================================
 
+export type ExamId = 'internals-1' | 'internals-2';
+
 export interface AttemptRecord {
   questionId: string;
   selectedOptionId: string | null;
@@ -111,4 +113,10 @@ export interface AppState {
   activeGuessSession: GuessSession | null;
   activeTestSession: ActualTestSession | null;
   studyProgress: { viewedQuestionIds: string[] };
+}
+
+export interface MultiExamAppState {
+  version: number;
+  activeExamId: ExamId;
+  exams: Record<ExamId, AppState>;
 }

@@ -4,9 +4,9 @@ import {
   markReviseAttempt,
   markReviseMastered,
 } from '../lib/storage';
-import { QUESTIONS, getCategoryMeta } from '../data/questions';
+import { getQuestionById, getCategoryMeta, getExamMeta } from '../data/questions';
 import type { Question } from '../data/questions';
-import type { ReviseItem } from '../types';
+import type { ExamId, ReviseItem } from '../types';
 import { OptionButton } from '../components/OptionButton';
 import { QuestionTimer } from '../components/QuestionTimer';
 import { formatDate, shuffle } from '../lib/utils';
@@ -15,13 +15,14 @@ type ReviseItemState = 'idle' | 'answering' | 'revealed';
 
 // ── REVISION SESSION (Timed recall mode) ───────────────────────────────────
 interface ReviseSessionProps {
+  examId: ExamId;
   queueItems: ReviseItem[];
   timerDurationSec?: number;
   onComplete: () => void;
   onExit: () => void;
 }
 
-function ReviseSession({ queueItems, timerDurationSec = 0, onComplete, onExit }: ReviseSessionProps) {
+function ReviseSession({ examId, queueItems, timerDurationSec = 0, onComplete, onExit }: ReviseSessionProps) {
   // Interleave queue items: group by mistakeCount descending, shuffle within groups, then interleave
   const [sessionQueue] = useState<string[]>(() => {
     const high = queueItems.filter(i => i.mistakeCount >= 2);
@@ -62,22 +63,22 @@ function ReviseSession({ queueItems, timerDurationSec = 0, onComplete, onExit }:
     currentQIdRef.current = currentQId;
   }, [currentQId]);
 
-  const currentQ: Question | undefined = QUESTIONS.find(q => q.id === currentQId);
+  const currentQ: Question | undefined = getQuestionById(currentQId, examId);
 
   const processAnswer = useCallback((chosenOptionId: string | null, isTimeout: boolean) => {
     const qid = currentQIdRef.current;
-    const q = QUESTIONS.find(x => x.id === qid);
+    const q = getQuestionById(qid, examId);
     if (!q) return;
 
     const isCorrect = !isTimeout && chosenOptionId === q.correctOptionId;
     setSelectedOptId(chosenOptionId);
 
     if (isCorrect) {
-      markReviseMastered(qid);
+      markReviseMastered(qid, examId);
       setMasteredCount(c => c + 1);
       setFeedbackStatus('correct');
     } else {
-      markReviseAttempt(qid, false);
+      markReviseAttempt(qid, false, examId);
       setKeptCount(c => c + 1);
       setFeedbackStatus(isTimeout ? 'timeout' : 'incorrect');
     }
@@ -97,7 +98,7 @@ function ReviseSession({ queueItems, timerDurationSec = 0, onComplete, onExit }:
         setSessionFinished(true);
       }
     }, delayMs);
-  }, [currentIndex, sessionQueue.length]);
+  }, [currentIndex, examId, sessionQueue.length]);
 
   const handleSelectOption = useCallback((optId: string) => {
     if (isLockedRef.current || !currentQ) return;
@@ -264,18 +265,19 @@ function ReviseSession({ queueItems, timerDurationSec = 0, onComplete, onExit }:
 
 // ── REVISE CARD (List View) ────────────────────────────────────────────────
 interface ReviseCardProps {
+  examId: ExamId;
   item: ReviseItem;
   onMastered: (qid: string) => void;
   onWrong: (qid: string) => void;
 }
 
-function ReviseCard({ item, onMastered, onWrong }: ReviseCardProps) {
+function ReviseCard({ examId, item, onMastered, onWrong }: ReviseCardProps) {
   const [expanded, setExpanded] = useState(false);
   const [cardState, setCardState] = useState<ReviseItemState>('idle');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [answered, setAnswered] = useState(false);
 
-  const q = QUESTIONS.find(x => x.id === item.questionId);
+  const q = getQuestionById(item.questionId, examId);
   if (!q) return null;
 
   const catMeta = getCategoryMeta(q.category);
@@ -285,11 +287,11 @@ function ReviseCard({ item, onMastered, onWrong }: ReviseCardProps) {
   function handleAttempt() {
     if (!q || !selectedId) return;
     setAnswered(true);
-    markReviseAttempt(item.questionId, selectedId === q.correctOptionId);
+    markReviseAttempt(item.questionId, selectedId === q.correctOptionId, examId);
   }
 
   function handleMastered() {
-    markReviseMastered(item.questionId);
+    markReviseMastered(item.questionId, examId);
     onMastered(item.questionId);
   }
 
@@ -443,8 +445,9 @@ function ReviseCard({ item, onMastered, onWrong }: ReviseCardProps) {
 }
 
 // ── REVISE PAGE ────────────────────────────────────────────────────────────
-export function RevisePage({ onNav }: { onNav?: (tab: 'study' | 'test') => void }) {
-  const [queue, setQueue] = useState<Record<string, ReviseItem>>(getReviseQueue);
+export function RevisePage({ examId, onNav }: { examId: ExamId; onNav?: (tab: 'study' | 'test') => void }) {
+  const examMeta = getExamMeta(examId);
+  const [queue, setQueue] = useState<Record<string, ReviseItem>>(() => getReviseQueue(examId));
   const [showMastered, setShowMastered] = useState(false);
   const [isSessionActive, setIsSessionActive] = useState(false);
   const [timerOption, setTimerOption] = useState<'off' | '10' | '20' | '30'>('off');
@@ -458,7 +461,7 @@ export function RevisePage({ onNav }: { onNav?: (tab: 'study' | 'test') => void 
   }
 
   function handleWrong(_qid: string) {
-    setQueue(getReviseQueue);
+    setQueue(getReviseQueue(examId));
   }
 
   const handleNavigate = (tab: 'study' | 'test') => {
@@ -472,14 +475,15 @@ export function RevisePage({ onNav }: { onNav?: (tab: 'study' | 'test') => void 
   if (isSessionActive && activeItems.length > 0) {
     return (
       <ReviseSession
+        examId={examId}
         queueItems={activeItems}
         timerDurationSec={timerDurationSec}
         onComplete={() => {
-          setQueue(getReviseQueue());
+          setQueue(getReviseQueue(examId));
           setIsSessionActive(false);
         }}
         onExit={() => {
-          setQueue(getReviseQueue());
+          setQueue(getReviseQueue(examId));
           setIsSessionActive(false);
         }}
       />
@@ -489,8 +493,8 @@ export function RevisePage({ onNav }: { onNav?: (tab: 'study' | 'test') => void 
   return (
     <div className="page animate-fade">
       <div className="page-header">
-        <h1 className="page-title">Revise</h1>
-        <p className="page-subtitle">Questions you have missed — practice until mastered (optional timer available)</p>
+        <h1 className="page-title">Revise · {examMeta.shortLabel}</h1>
+        <p className="page-subtitle">{examMeta.label} missed questions — practice until mastered</p>
       </div>
 
       {/* Stats bar */}
@@ -619,6 +623,7 @@ export function RevisePage({ onNav }: { onNav?: (tab: 'study' | 'test') => void 
           {activeItems.map(item => (
             <ReviseCard
               key={item.questionId}
+              examId={examId}
               item={item}
               onMastered={handleMastered}
               onWrong={handleWrong}
@@ -642,7 +647,7 @@ export function RevisePage({ onNav }: { onNav?: (tab: 'study' | 'test') => void 
           {showMastered && (
             <div className="flex flex-col gap-2 mt-2 animate-fade">
               {masteredItems.map(item => {
-                const q = QUESTIONS.find(x => x.id === item.questionId);
+                const q = getQuestionById(item.questionId, examId);
                 if (!q) return null;
                 const catMeta = getCategoryMeta(q.category);
                 return (

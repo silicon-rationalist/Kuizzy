@@ -231,6 +231,145 @@ input, select, textarea {
   background: var(--accent-glow);
 }
 
+/* ── Top-bar Exam Switcher (IA 1 / IA 2) ── */
+.exam-switcher-pill {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  gap: 2px;
+  margin-right: 8px;
+}
+
+@media (min-width: 768px) {
+  .exam-switcher-pill {
+    margin-right: 12px;
+  }
+}
+
+.exam-pill-btn {
+  padding: 4px 10px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: color var(--transition), border-color var(--transition), background var(--transition);
+  white-space: nowrap;
+  min-height: 26px;
+}
+
+.exam-pill-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.exam-pill-btn.active {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-glow);
+}
+
+/* ── Landing Page 2-Option Internals Selector ── */
+.exam-selector-wrap {
+  margin-top: 22px;
+  max-width: 560px;
+}
+
+.exam-selector-label {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.exam-selector-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+@media (min-width: 480px) {
+  .exam-selector-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.exam-option-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--transition), background var(--transition), transform var(--transition);
+}
+
+.exam-option-card:hover {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+}
+
+.exam-option-card.active {
+  background: var(--bg-selected);
+  border-color: var(--accent-border);
+}
+
+.exam-option-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.exam-option-badge {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.exam-option-card.active .exam-option-badge {
+  color: var(--accent);
+}
+
+.exam-option-count {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  color: var(--text-secondary);
+}
+
+.exam-option-title {
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.exam-option-card.active .exam-option-title {
+  color: var(--accent);
+}
+
+.exam-option-kn {
+  font-family: var(--font-kn);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
 /* ── Main content with mobile bottom nav clearance ── */
 .main-content {
   flex: 1;

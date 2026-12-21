@@ -1,24 +1,30 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import {
-  QUESTIONS,
-  CATEGORIES,
+  getQuestionsForExam,
+  getActiveCategories,
   getQuestionsByCategory,
   groupQuestionsIntoChunks,
+  getExamMeta,
 } from '../data/questions';
 import type { Category } from '../data/questions';
+import type { ExamId } from '../types';
 import { StudyQuestionCard } from '../components/StudyQuestionCard';
 import { markStudyViewed, getStudyProgress } from '../lib/storage';
 
 type Filter = 'all' | Category;
 
-export function StudyPage() {
+export function StudyPage({ examId }: { examId: ExamId }) {
+  const examQuestions = useMemo(() => getQuestionsForExam(examId), [examId]);
+  const activeCategories = useMemo(() => getActiveCategories(examId), [examId]);
+  const examMeta = getExamMeta(examId);
+
   const [filter, setFilter] = useState<Filter>('all');
   const [groupIdx, setGroupIdx] = useState<number | null>(null);
   const [search, setSearch] = useState('');
   const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const studyProgress = getStudyProgress();
+  const studyProgress = getStudyProgress(examId);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -37,8 +43,8 @@ export function StudyPage() {
 
   const filteredQuestions = useMemo(() => {
     let qs = filter === 'all'
-      ? QUESTIONS
-      : getQuestionsByCategory(filter as Category);
+      ? examQuestions
+      : getQuestionsByCategory(filter as Category, examId);
 
     if (search.trim()) {
       const term = search.trim().toLowerCase();
@@ -48,7 +54,7 @@ export function StudyPage() {
       );
     }
     return qs;
-  }, [filter, search]);
+  }, [examQuestions, examId, filter, search]);
 
   const groups = useMemo(() => groupQuestionsIntoChunks(filteredQuestions), [filteredQuestions]);
 
@@ -68,7 +74,7 @@ export function StudyPage() {
   }, [filteredQuestions, groups, groupIdx]);
 
   function handleView(qid: string) {
-    markStudyViewed(qid);
+    markStudyViewed(qid, examId);
   }
 
   const viewedCount = studyProgress.viewedQuestionIds.filter(id =>
@@ -76,19 +82,19 @@ export function StudyPage() {
   ).length;
 
   const currentCategoryLabel = useMemo(() => {
-    if (filter === 'all') return `All Questions (${QUESTIONS.length})`;
-    const cat = CATEGORIES.find(c => c.id === filter);
+    if (filter === 'all') return `All Questions (${examQuestions.length})`;
+    const cat = activeCategories.find(c => c.id === filter);
     if (!cat) return 'Category';
-    const count = getQuestionsByCategory(cat.id).length;
+    const count = getQuestionsByCategory(cat.id, examId).length;
     return `${cat.labelKn} (${count})`;
-  }, [filter]);
+  }, [filter, examQuestions.length, activeCategories, examId]);
 
   return (
     <div className="page">
       {/* Header */}
       <div className="page-header">
-        <h1 className="page-title">QnA Reference</h1>
-        <p className="page-subtitle">Browse the question bank — verified answers are highlighted</p>
+        <h1 className="page-title">QnA Reference · {examMeta.shortLabel}</h1>
+        <p className="page-subtitle">{examMeta.label} question bank — verified answers are highlighted</p>
       </div>
 
       {/* Search */}
@@ -136,11 +142,11 @@ export function StudyPage() {
                 id="cat-option-all"
               >
                 <span>All Questions</span>
-                <span className="font-mono text-muted">{QUESTIONS.length}</span>
+                <span className="font-mono text-muted">{examQuestions.length}</span>
               </button>
               <div className="divider" style={{ margin: '4px 0' }} />
-              {CATEGORIES.map(cat => {
-                const count = getQuestionsByCategory(cat.id).length;
+              {activeCategories.map(cat => {
+                const count = getQuestionsByCategory(cat.id, examId).length;
                 const isSelected = filter === cat.id;
                 return (
                   <button

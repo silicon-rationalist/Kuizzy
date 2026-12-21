@@ -1,21 +1,26 @@
 // ============================================================
 // LOCAL STORAGE PERSISTENCE LAYER
-// Version-aware, safe, and structured.
+// Version-aware, per-exam isolated, with seamless v1 migration.
 // ============================================================
 
 import type {
   AppState,
+  MultiExamAppState,
+  ExamId,
   GuessSession,
   ActualTestSession,
   ReviseItem,
   TestResult,
   AppPreferences,
 } from '../types';
+import { DEFAULT_EXAM_ID } from '../data/questions';
 
-const STORAGE_KEY = 'kuizzy_v1';
-const CURRENT_VERSION = 1;
+const LEGACY_STORAGE_KEY = 'kuizzy_v1';
+const STORAGE_KEY = 'kuizzy_v2';
+const LEGACY_VERSION = 1;
+const CURRENT_VERSION = 2;
 
-function defaultState(): AppState {
+function defaultExamState(): AppState {
   return {
     version: CURRENT_VERSION,
     preferences: {
@@ -32,24 +37,79 @@ function defaultState(): AppState {
   };
 }
 
-function loadRaw(): AppState {
+function defaultMultiState(): MultiExamAppState {
+  return {
+    version: CURRENT_VERSION,
+    activeExamId: DEFAULT_EXAM_ID,
+    exams: {
+      'internals-1': defaultExamState(),
+      'internals-2': defaultExamState(),
+    },
+  };
+}
+
+function normalizeExamState(raw?: Partial<AppState> | null): AppState {
+  const base = defaultExamState();
+  if (!raw) return base;
+  return {
+    version: CURRENT_VERSION,
+    preferences: { ...base.preferences, ...(raw.preferences || {}) },
+    reviseQueue: raw.reviseQueue || {},
+    testResults: Array.isArray(raw.testResults) ? raw.testResults : [],
+    activeGuessSession: raw.activeGuessSession || null,
+    activeTestSession: raw.activeTestSession || null,
+    studyProgress: {
+      viewedQuestionIds: Array.isArray(raw.studyProgress?.viewedQuestionIds)
+        ? raw.studyProgress.viewedQuestionIds
+        : [],
+    },
+  };
+}
+
+function loadRawMulti(): MultiExamAppState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaultState();
-    const parsed = JSON.parse(raw) as AppState;
-    if (!parsed.version || parsed.version !== CURRENT_VERSION) {
-      // Future: migrate. For now, reset on version mismatch.
-      console.warn('[Kuizzy] Data version mismatch, resetting storage.');
-      return defaultState();
+    if (raw) {
+      const parsed = JSON.parse(raw) as MultiExamAppState;
+      if (parsed && parsed.version === CURRENT_VERSION && parsed.exams) {
+        return {
+          version: CURRENT_VERSION,
+          activeExamId:
+            parsed.activeExamId === 'internals-1' || parsed.activeExamId === 'internals-2'
+              ? parsed.activeExamId
+              : DEFAULT_EXAM_ID,
+          exams: {
+            'internals-1': normalizeExamState(parsed.exams['internals-1']),
+            'internals-2': normalizeExamState(parsed.exams['internals-2']),
+          },
+        };
+      }
     }
-    return parsed;
+
+    // Migrate legacy v1 data into internals-1 if present
+    const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacyRaw) {
+      try {
+        const legacyParsed = JSON.parse(legacyRaw) as AppState;
+        if (legacyParsed && legacyParsed.version === LEGACY_VERSION) {
+          const migrated = defaultMultiState();
+          migrated.exams['internals-1'] = normalizeExamState(legacyParsed);
+          saveRawMulti(migrated);
+          return migrated;
+        }
+      } catch {
+        // ignore corrupt legacy storage
+      }
+    }
+
+    return defaultMultiState();
   } catch (e) {
     console.error('[Kuizzy] Failed to parse stored data, resetting.', e);
-    return defaultState();
+    return defaultMultiState();
   }
 }
 
-function saveRaw(state: AppState): void {
+function saveRawMulti(state: MultiExamAppState): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch (e) {
@@ -57,45 +117,71 @@ function saveRaw(state: AppState): void {
   }
 }
 
-// ── Public API ─────────────────────────────────────────────────────────────
-
-export function loadState(): AppState {
-  return loadRaw();
+function resolveExamId(examId?: ExamId, multi?: MultiExamAppState): ExamId {
+  if (examId === 'internals-1' || examId === 'internals-2') return examId;
+  return (multi ?? loadRawMulti()).activeExamId;
 }
 
-export function saveState(state: AppState): void {
-  saveRaw(state);
+// ── Active Exam Selection ──────────────────────────────────────────────────
+
+export function getActiveExamId(): ExamId {
+  return loadRawMulti().activeExamId;
 }
 
-export function getPreferences(): AppPreferences {
-  return loadRaw().preferences;
+export function setActiveExamId(examId: ExamId): void {
+  const multi = loadRawMulti();
+  multi.activeExamId = examId;
+  saveRawMulti(multi);
 }
 
-export function savePreferences(prefs: Partial<AppPreferences>): void {
-  const state = loadRaw();
-  state.preferences = { ...state.preferences, ...prefs };
-  saveRaw(state);
+// ── Public Per-Exam API ────────────────────────────────────────────────────
+
+export function loadState(examId?: ExamId): AppState {
+  const multi = loadRawMulti();
+  const id = resolveExamId(examId, multi);
+  return multi.exams[id];
 }
 
-export function getReviseQueue(): Record<string, ReviseItem> {
-  return loadRaw().reviseQueue;
+export function saveState(state: AppState, examId?: ExamId): void {
+  const multi = loadRawMulti();
+  const id = resolveExamId(examId, multi);
+  multi.exams[id] = normalizeExamState(state);
+  saveRawMulti(multi);
 }
 
-export function saveReviseQueue(queue: Record<string, ReviseItem>): void {
-  const state = loadRaw();
-  state.reviseQueue = queue;
-  saveRaw(state);
+export function getPreferences(examId?: ExamId): AppPreferences {
+  return loadState(examId).preferences;
+}
+
+export function savePreferences(prefs: Partial<AppPreferences>, examId?: ExamId): void {
+  const multi = loadRawMulti();
+  const id = resolveExamId(examId, multi);
+  multi.exams[id].preferences = { ...multi.exams[id].preferences, ...prefs };
+  saveRawMulti(multi);
+}
+
+export function getReviseQueue(examId?: ExamId): Record<string, ReviseItem> {
+  return loadState(examId).reviseQueue;
+}
+
+export function saveReviseQueue(queue: Record<string, ReviseItem>, examId?: ExamId): void {
+  const multi = loadRawMulti();
+  const id = resolveExamId(examId, multi);
+  multi.exams[id].reviseQueue = queue;
+  saveRawMulti(multi);
 }
 
 export function addToReviseQueue(
   questionId: string,
   source: 'guess' | 'actual-test',
-  sessionId: string
+  sessionId: string,
+  examId?: ExamId
 ): void {
-  const state = loadRaw();
+  const multi = loadRawMulti();
+  const id = resolveExamId(examId, multi);
+  const state = multi.exams[id];
   const existing = state.reviseQueue[questionId];
   if (existing && !existing.mastered) {
-    // Already in queue, increment mistake count
     state.reviseQueue[questionId] = {
       ...existing,
       mistakeCount: existing.mistakeCount + 1,
@@ -113,14 +199,17 @@ export function addToReviseQueue(
       mastered: false,
     };
   }
-  saveRaw(state);
+  saveRawMulti(multi);
 }
 
 export function markReviseAttempt(
   questionId: string,
-  isCorrect: boolean
+  isCorrect: boolean,
+  examId?: ExamId
 ): void {
-  const state = loadRaw();
+  const multi = loadRawMulti();
+  const id = resolveExamId(examId, multi);
+  const state = multi.exams[id];
   if (state.reviseQueue[questionId]) {
     state.reviseQueue[questionId] = {
       ...state.reviseQueue[questionId],
@@ -130,85 +219,120 @@ export function markReviseAttempt(
         ? state.reviseQueue[questionId].mistakeCount
         : state.reviseQueue[questionId].mistakeCount + 1,
     };
-    saveRaw(state);
+    saveRawMulti(multi);
   }
 }
 
-export function markReviseMastered(questionId: string): void {
-  const state = loadRaw();
+export function markReviseMastered(questionId: string, examId?: ExamId): void {
+  const multi = loadRawMulti();
+  const id = resolveExamId(examId, multi);
+  const state = multi.exams[id];
   if (state.reviseQueue[questionId]) {
     state.reviseQueue[questionId] = {
       ...state.reviseQueue[questionId],
       mastered: true,
       masteredAt: Date.now(),
     };
-    saveRaw(state);
+    saveRawMulti(multi);
   }
 }
 
-export function removeFromReviseQueue(questionId: string): void {
-  const state = loadRaw();
-  delete state.reviseQueue[questionId];
-  saveRaw(state);
+export function removeFromReviseQueue(questionId: string, examId?: ExamId): void {
+  const multi = loadRawMulti();
+  const id = resolveExamId(examId, multi);
+  delete multi.exams[id].reviseQueue[questionId];
+  saveRawMulti(multi);
 }
 
-export function getActiveGuessSession(): GuessSession | null {
-  return loadRaw().activeGuessSession;
+export function getActiveGuessSession(examId?: ExamId): GuessSession | null {
+  return loadState(examId).activeGuessSession;
 }
 
-export function saveGuessSession(session: GuessSession | null): void {
-  const state = loadRaw();
-  state.activeGuessSession = session;
-  saveRaw(state);
+export function saveGuessSession(session: GuessSession | null, examId?: ExamId): void {
+  const multi = loadRawMulti();
+  const id = resolveExamId(examId, multi);
+  multi.exams[id].activeGuessSession = session;
+  saveRawMulti(multi);
 }
 
-export function getActiveTestSession(): ActualTestSession | null {
-  return loadRaw().activeTestSession;
+export function getActiveTestSession(examId?: ExamId): ActualTestSession | null {
+  return loadState(examId).activeTestSession;
 }
 
-export function saveTestSession(session: ActualTestSession | null): void {
-  const state = loadRaw();
-  state.activeTestSession = session;
-  saveRaw(state);
+export function saveTestSession(session: ActualTestSession | null, examId?: ExamId): void {
+  const multi = loadRawMulti();
+  const id = resolveExamId(examId, multi);
+  multi.exams[id].activeTestSession = session;
+  saveRawMulti(multi);
 }
 
-export function addTestResult(result: TestResult): void {
-  const state = loadRaw();
-  state.testResults = [result, ...state.testResults].slice(0, 50); // keep last 50
-  saveRaw(state);
+export function addTestResult(result: TestResult, examId?: ExamId): void {
+  const multi = loadRawMulti();
+  const id = resolveExamId(examId, multi);
+  multi.exams[id].testResults = [result, ...multi.exams[id].testResults].slice(0, 50);
+  saveRawMulti(multi);
 }
 
-export function getTestResults(): TestResult[] {
-  return loadRaw().testResults;
+export function getTestResults(examId?: ExamId): TestResult[] {
+  return loadState(examId).testResults;
 }
 
-export function markStudyViewed(questionId: string): void {
-  const state = loadRaw();
+export function markStudyViewed(questionId: string, examId?: ExamId): void {
+  const multi = loadRawMulti();
+  const id = resolveExamId(examId, multi);
+  const state = multi.exams[id];
   if (!state.studyProgress.viewedQuestionIds.includes(questionId)) {
     state.studyProgress.viewedQuestionIds.push(questionId);
-    saveRaw(state);
+    saveRawMulti(multi);
   }
 }
 
-export function getStudyProgress(): { viewedQuestionIds: string[] } {
-  return loadRaw().studyProgress;
+export function getStudyProgress(examId?: ExamId): { viewedQuestionIds: string[] } {
+  return loadState(examId).studyProgress;
 }
 
 export function exportData(): string {
-  return JSON.stringify(loadRaw(), null, 2);
+  return JSON.stringify(loadRawMulti(), null, 2);
 }
 
 export function importData(jsonStr: string): boolean {
   try {
-    const data = JSON.parse(jsonStr) as AppState;
+    const data = JSON.parse(jsonStr) as Partial<MultiExamAppState & AppState>;
     if (!data.version) throw new Error('Invalid data');
-    saveRaw(data);
+
+    if (data.version === CURRENT_VERSION && data.exams) {
+      const normalized: MultiExamAppState = {
+        version: CURRENT_VERSION,
+        activeExamId:
+          data.activeExamId === 'internals-1' || data.activeExamId === 'internals-2'
+            ? data.activeExamId
+            : DEFAULT_EXAM_ID,
+        exams: {
+          'internals-1': normalizeExamState(data.exams['internals-1']),
+          'internals-2': normalizeExamState(data.exams['internals-2']),
+        },
+      };
+      saveRawMulti(normalized);
+      return true;
+    }
+
+    // Legacy v1 import -> place into internals-1
+    const multi = loadRawMulti();
+    multi.exams['internals-1'] = normalizeExamState(data as AppState);
+    saveRawMulti(multi);
     return true;
   } catch {
     return false;
   }
 }
 
+export function clearExamData(examId: ExamId): void {
+  const multi = loadRawMulti();
+  multi.exams[examId] = defaultExamState();
+  saveRawMulti(multi);
+}
+
 export function clearAllData(): void {
   localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(LEGACY_STORAGE_KEY);
 }
